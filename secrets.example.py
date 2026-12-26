@@ -1,4 +1,4 @@
-# Copy this file to secrets.py and fill in your own WiFi networks.
+# Copy this file to upload_to_pico/secrets.py and fill in your own WiFi networks.
 # If none connect, the Pico W falls back to its own hotspot: http://192.168.4.1
 
 WIFI_NETWORKS = (

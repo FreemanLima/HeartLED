@@ -44,16 +44,21 @@ All **43 LEDs** are wired as 6 NeoPixel/WS2812B lanes (left to right, index `0` 
 
 ```text
 HeartLED/
-├── main.py             # Async entry point (LED loop, touch handler, web server, mDNS)
-├── config.py           # Pins, lane counts, defaults, mode order, Pomodoro defaults
-├── secrets.example.py  # Template for WiFi credentials (copy to gitignored secrets.py)
-├── layout.py           # Symmetry pairs, top-center LED, segment map
-├── heart_leds.py       # 6-lane NeoPixel hardware driver with brightness scaling
-├── animations.py       # All cozy lamp & Pomodoro animations
-├── pomodoro.py         # Non-blocking Pomodoro timer
-├── web_server.py       # Multi-WiFi scanner + AP fallback + async HTTP API
-├── web_ui.py           # Self-contained mobile-friendly dark web UI
-└── mdns.py             # Lightweight non-blocking mDNS responder (.local)
+├── upload_to_pico/         # Everything to upload to / on the Pico W
+│   ├── main.py             # Async entry point (LED loop, touch handler, web server, mDNS)
+│   ├── config.py           # Pins, lane counts, defaults, mode order, Pomodoro defaults
+│   ├── layout.py           # Symmetry pairs, top-center LED, segment map
+│   ├── heart_leds.py       # 6-lane NeoPixel hardware driver with brightness scaling
+│   ├── animations.py       # All cozy lamp & Pomodoro animations
+│   ├── pomodoro.py         # Non-blocking Pomodoro timer
+│   ├── web_server.py       # Multi-WiFi scanner + AP fallback + async HTTP API
+│   ├── web_ui.py           # Self-contained mobile-friendly dark web UI
+│   ├── mdns.py             # Lightweight non-blocking mDNS responder (.local)
+│   └── secrets.py          # Local WiFi credentials (gitignored, create from secrets.example.py)
+├── deprecated/             # Archive for old/retired files not meant for the Pico W
+├── secrets.example.py      # Template for WiFi credentials
+├── README.md
+└── .gitignore
 ```
 
 ## Setup & Upload (Pico W)
@@ -61,9 +66,10 @@ HeartLED/
 1. **Flash MicroPython** on your Raspberry Pi Pico W (select the **`Raspberry Pi Pico W`** variant so WiFi works).
    - In Thonny: **Tools → Options → Interpreter → Install or update MicroPython**.
 2. **Configure WiFi credentials:**
-   - Copy `secrets.example.py` to `secrets.py` and add your 2.4 GHz WiFi network(s).
+   - Copy `secrets.example.py` to `upload_to_pico/secrets.py` and add your 2.4 GHz WiFi network(s).
    - `secrets.py` is gitignored so your passwords are never committed.
-3. **Upload all `.py` files** to `/` on your Pico W (in Thonny: **View → Files**, select all `.py` files including `secrets.py`, right-click → **Upload to /**).
+3. **Upload everything inside `upload_to_pico/`** to `/` on your Pico W:
+   - In Thonny: **View → Files**, open the `upload_to_pico` folder, select all files (`Ctrl+A` or Shift-click), right-click → **Upload to /**.
 4. **Power on or restart** the Pico W. It will auto-run `main.py`.
 5. **Open the web remote** at `http://heartled.local` (or check the Thonny Shell for the exact `http://<ip>` address).
 
