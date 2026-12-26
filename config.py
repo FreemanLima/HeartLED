@@ -10,12 +10,15 @@ try:
     WIFI_NETWORKS = getattr(_secrets, "WIFI_NETWORKS", ())
     AP_SSID = getattr(_secrets, "AP_SSID", "HeartLED")
     AP_PASSWORD = getattr(_secrets, "AP_PASSWORD", "heartled123")
-except ImportError:
+except Exception as exc:
+    if not isinstance(exc, ImportError):
+        print("Failed to load secrets.py:", exc)
     WIFI_NETWORKS = ()
     AP_SSID = "HeartLED"
     AP_PASSWORD = "heartled123"   # Minimum 8 characters for WPA2
 
 WIFI_CONNECT_TIMEOUT_S = 10
+WIFI_RETRY_S = 180
 
 MDNS_HOSTNAME = "heartled"    # Accessible at http://heartled.local
 WEB_SERVER_ENABLED = True

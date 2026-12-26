@@ -12,17 +12,21 @@ class PomodoroTimer:
         self.remaining_s = self.focus_s
         self.cycles = 0
         self._last_ms = time.ticks_ms()
-        self._alert_until_ms = 0
+        self._alert_until_ms = None
 
     def configure(self, focus_min=None, break_min=None):
         if focus_min is not None:
-            self.focus_s = max(60, min(120 * 60, int(float(focus_min) * 60)))
-            if self.phase == "idle" or (self.phase == "focus" and not self.running):
-                self.remaining_s = self.focus_s
+            new_s = max(60, min(120 * 60, int(float(focus_min) * 60)))
+            if new_s != self.focus_s:
+                self.focus_s = new_s
+                if self.phase == "idle" or (self.phase == "focus" and not self.running):
+                    self.remaining_s = new_s
         if break_min is not None:
-            self.break_s = max(60, min(60 * 60, int(float(break_min) * 60)))
-            if self.phase == "break" and not self.running:
-                self.remaining_s = self.break_s
+            new_s = max(60, min(60 * 60, int(float(break_min) * 60)))
+            if new_s != self.break_s:
+                self.break_s = new_s
+                if self.phase == "break" and not self.running:
+                    self.remaining_s = new_s
 
     def start(self):
         if self.phase == "idle":
@@ -39,11 +43,12 @@ class PomodoroTimer:
         self.phase = "idle"
         self.running = False
         self.remaining_s = self.focus_s
-        self._alert_until_ms = 0
+        self._alert_until_ms = None
 
-    def skip(self):
+    def skip(self, completed=False):
         if self.phase == "focus":
-            self.cycles += 1
+            if completed:
+                self.cycles += 1
             self.phase = "break"
             self.remaining_s = self.break_s
         else:
@@ -62,13 +67,18 @@ class PomodoroTimer:
 
         self.remaining_s -= dt
         if self.remaining_s <= 0:
-            self.skip()
+            self.skip(completed=True)
 
     def info(self):
         total = self.break_s if self.phase == "break" else self.focus_s
         rem = max(0, self.remaining_s)
         progress = 0.0 if self.phase == "idle" else 1.0 - (rem / max(1, total))
-        alert_ms = time.ticks_diff(self._alert_until_ms, time.ticks_ms())
+        alert_ms = 0
+        if self._alert_until_ms is not None:
+            alert_ms = time.ticks_diff(self._alert_until_ms, time.ticks_ms())
+            if alert_ms <= 0:
+                self._alert_until_ms = None
+                alert_ms = 0
         return {
             "phase": self.phase,
             "running": self.running,

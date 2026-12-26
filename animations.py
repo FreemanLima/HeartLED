@@ -44,17 +44,16 @@ def _pulse(phase, center, width):
 
 def breathe(leds, t_s, state):
     """Calm, slow sinusoidal breathing animation across the whole heart."""
-    period = max(0.8, state["breathe_period"] / max(0.1, state["speed"]))
+    period = max(0.8, state["breathe_period"])
     wave = 0.5 * (1.0 - math.cos(2.0 * math.pi * t_s / period))
     floor = state["breathe_min"]
-    curved = _gamma(floor + (1.0 - floor) * wave)
+    curved = floor + (1.0 - floor) * _gamma(wave)
     leds.fill_all(state["color"], brightness=state["brightness"] * curved)
 
 
 def heartbeat(leds, t_s, state):
     """Calm, soft double-pulse (lub-dub) radiating from inner to outer rings."""
-    speed = max(0.1, state["speed"])
-    period = max(0.8, state["heartbeat_period"] / speed)
+    period = max(0.8, state["heartbeat_period"])
     base_phase = (t_s / period) % 1.0
     color = state["color"]
     max_b = state["brightness"]
@@ -64,14 +63,13 @@ def heartbeat(leds, t_s, state):
         p = (base_phase - depth * 0.055) % 1.0
         lub = _pulse(p, 0.16, 0.068)
         dub = 0.68 * _pulse(p, 0.34, 0.062)
-        level = 0.06 + 0.94 * _clamp01(lub + dub)
-        leds.fill_lane(lane_idx, color, brightness=max_b * _gamma(level))
+        level = 0.03 + 0.97 * _gamma(lub + dub)
+        leds.fill_lane(lane_idx, color, brightness=max_b * level)
 
 
 def candle(leds, t_s, state):
     """Warm flickering candlelight for a cozy bedside/table glow."""
-    speed = max(0.1, state["speed"])
-    t = t_s * speed
+    t = t_s
     max_b = state["brightness"]
     deep_amber = (255, 72, 14)
     warm_gold = (255, 148, 52)
@@ -92,8 +90,7 @@ def candle(leds, t_s, state):
 
 def sunset(leds, t_s, state):
     """Slow drifting vertical gradient from rose -> coral -> warm peach."""
-    speed = max(0.1, state["speed"])
-    t = t_s * 0.22 * speed
+    t = t_s * 0.22
     max_b = state["brightness"]
     palette = (
         (210, 28, 95),   # Deep rose
@@ -117,8 +114,7 @@ def sunset(leds, t_s, state):
 
 def ripple(leds, t_s, state):
     """Gentle symmetrical glow rippling outward from the center ring."""
-    speed = max(0.1, state["speed"])
-    t = t_s * 1.2 * speed
+    t = t_s * 1.2
     color = state["color"]
     max_b = state["brightness"]
 
@@ -135,8 +131,7 @@ def ripple(leds, t_s, state):
 
 def aurora(leds, t_s, state):
     """Calm slow-drifting pastel blend of pink, lavender, and soft peach."""
-    speed = max(0.1, state["speed"])
-    t = t_s * 0.32 * speed
+    t = t_s * 0.32
     max_b = state["brightness"]
     pink = (255, 55, 130)
     lavender = (165, 80, 255)

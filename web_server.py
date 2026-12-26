@@ -11,6 +11,7 @@ except ImportError:
     import uasyncio as asyncio
 
 import config
+import mdns
 from web_ui import HTML_PAGE
 
 
@@ -26,7 +27,7 @@ def _status_label(code):
     }.get(code, str(code))
 
 
-def connect_wifi():
+async def connect_wifi():
     """Scan and connect to the best available configured WiFi, or start AP."""
     networks = list(getattr(config, "WIFI_NETWORKS", ()))
     wlan = network.WLAN(network.STA_IF)
@@ -35,7 +36,7 @@ def connect_wifi():
     # Ensure AP is off while trying STA mode (CYW43 chip quirk on Pico W)
     if ap.active():
         ap.active(False)
-        time.sleep(0.3)
+        await asyncio.sleep(0.3)
 
     if networks:
         if hasattr(network, "hostname"):
@@ -44,7 +45,11 @@ def connect_wifi():
             except Exception:
                 pass
         wlan.active(True)
-        time.sleep(0.5)
+        try:
+            wlan.config(pm=0xA11140)
+        except Exception:
+            pass
+        await asyncio.sleep(0.5)
 
         # Quick scan so we skip absent networks and prefer the strongest signal
         candidates = []
@@ -76,7 +81,7 @@ def connect_wifi():
             print("Connecting to WiFi:", ssid)
             if wlan.isconnected():
                 wlan.disconnect()
-                time.sleep(0.3)
+                await asyncio.sleep(0.3)
             wlan.connect(ssid, pwd)
             start = time.time()
             while (time.time() - start) < config.WIFI_CONNECT_TIMEOUT_S:
@@ -87,17 +92,17 @@ def connect_wifi():
                     return ip
                 if status < 0:
                     break
-                time.sleep(0.4)
+                await asyncio.sleep(0.4)
             print("Could not connect to", ssid, "| status:", _status_label(wlan.status()))
 
         # Fully disable STA before starting AP so CYW43 does not reject AP clients
         print("No saved WiFi connected, falling back to AP hotspot...")
         wlan.disconnect()
         wlan.active(False)
-        time.sleep(0.6)
+        await asyncio.sleep(0.6)
 
     ap.active(False)
-    time.sleep(0.2)
+    await asyncio.sleep(0.2)
     if config.AP_PASSWORD:
         ap.config(essid=config.AP_SSID, password=config.AP_PASSWORD)
     else:
@@ -105,11 +110,55 @@ def connect_wifi():
     ap.active(True)
     start = time.time()
     while not ap.active() and (time.time() - start) < 5:
-        time.sleep(0.2)
+        await asyncio.sleep(0.2)
     ip = ap.ifconfig()[0]
     print("Hotspot active! Connect to:", config.AP_SSID, "| password:", config.AP_PASSWORD)
     print("Then open: http://" + ip)
     return ip
+
+
+async def _wait_until_offline():
+    sta = network.WLAN(network.STA_IF)
+    ap = network.WLAN(network.AP_IF)
+    if ap.active():
+        while True:
+            await asyncio.sleep(getattr(config, "WIFI_RETRY_S", 180))
+            if config.WIFI_NETWORKS:
+                try:
+                    stations = ap.status("stations")
+                except Exception:
+                    stations = ()
+                if not stations:
+                    return  # nobody is using the hotspot: try the saved WiFi again
+    misses = 0
+    while misses < 3:
+        await asyncio.sleep(10)
+        misses = 0 if sta.isconnected() else misses + 1
+
+
+async def keep_online(handler):
+    server = None
+    try:
+        while True:
+            mdns_task = None
+            try:
+                ip = await connect_wifi()
+                if server is None:
+                    server = await asyncio.start_server(handler, "0.0.0.0", config.WEB_SERVER_PORT)
+                    print("Web UI ready on port", config.WEB_SERVER_PORT)
+                mdns_task = asyncio.create_task(mdns.serve(config.MDNS_HOSTNAME, ip))
+                await _wait_until_offline()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                print("WiFi error:", exc)
+                await asyncio.sleep(30)
+            finally:
+                if mdns_task is not None:
+                    mdns_task.cancel()
+    finally:
+        if server is not None:
+            server.close()
 
 
 def _hex_to_rgb(val):
@@ -155,7 +204,7 @@ async def _send_response(writer, status, content_type, body):
 def make_handler(state, mode_order, pomo, on_power_off):
     async def handle_client(reader, writer):
         try:
-            req_line = await reader.readline()
+            req_line = await asyncio.wait_for(reader.readline(), 10)
             if not req_line:
                 await writer.aclose()
                 return
@@ -167,7 +216,7 @@ def make_handler(state, mode_order, pomo, on_power_off):
 
             content_len = 0
             while True:
-                line = await reader.readline()
+                line = await asyncio.wait_for(reader.readline(), 10)
                 if not line or line == b"\r\n":
                     break
                 lower = line.lower()
@@ -179,7 +228,7 @@ def make_handler(state, mode_order, pomo, on_power_off):
 
             body_raw = b""
             if content_len > 0:
-                body_raw = await reader.readexactly(min(content_len, 2048))
+                body_raw = await asyncio.wait_for(reader.readexactly(min(content_len, 2048)), 10)
 
             if method == "GET" and path == "/":
                 await _send_response(writer, "200 OK", "text/html; charset=utf-8", HTML_PAGE)
@@ -188,10 +237,14 @@ def make_handler(state, mode_order, pomo, on_power_off):
                 await _send_response(writer, "200 OK", "application/json", data)
             elif method == "POST" and path == "/api/state":
                 payload = json.loads(body_raw.decode("utf-8")) if body_raw else {}
+                if not isinstance(payload, dict):
+                    raise ValueError("invalid payload")
                 if "power" in payload:
                     state["power"] = bool(payload["power"])
                     if not state["power"]:
                         on_power_off()
+                    elif state["mode"] == "off" and "mode" not in payload:
+                        state["mode"] = state["last_mode"]
                 if "mode" in payload and payload["mode"] in mode_order:
                     state["mode"] = payload["mode"]
                     if state["mode"] == "off":
@@ -208,6 +261,8 @@ def make_handler(state, mode_order, pomo, on_power_off):
                 await _send_response(writer, "200 OK", "application/json", data)
             elif method == "POST" and path == "/api/pomodoro":
                 payload = json.loads(body_raw.decode("utf-8")) if body_raw else {}
+                if not isinstance(payload, dict):
+                    raise ValueError("invalid payload")
                 pomo.configure(
                     focus_min=payload.get("focus_min"),
                     break_min=payload.get("break_min"),
@@ -231,6 +286,11 @@ def make_handler(state, mode_order, pomo, on_power_off):
                 await _send_response(writer, "404 Not Found", "text/plain", "Not found")
         except Exception as exc:
             print("HTTP error:", exc)
+            if exc.__class__.__name__ != "TimeoutError":
+                try:
+                    await _send_response(writer, "400 Bad Request", "text/plain", "Bad request")
+                except Exception:
+                    pass
         finally:
             try:
                 await writer.aclose()

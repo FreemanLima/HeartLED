@@ -21,7 +21,6 @@ from heart_leds import HeartLEDs
 from animations import ANIMATIONS
 from pomodoro import PomodoroTimer
 import web_server
-import mdns
 
 
 class TouchButton:
@@ -76,16 +75,24 @@ class TouchButton:
 
 async def led_loop(leds, touch, state, mode_order, pomo):
     frame_ms = max(1, int(1000 / config.TARGET_FPS))
-    start_ms = time.ticks_ms()
+    anim_t = 0.0
+    last_ms = time.ticks_ms()
 
     while True:
         loop_start = time.ticks_ms()
+        if state["mode"] != "off":
+            state["last_mode"] = state["mode"]
+        rate = 1.0 if state["mode"] == "pomodoro" else state["speed"]
+        anim_t = (anim_t + time.ticks_diff(loop_start, last_ms) / 1000.0 * rate) % 21600.0
+        last_ms = loop_start
         pomo.update()
         state["pomodoro_info"] = pomo.info()
 
         event = touch.poll_event()
         if event == "long":
-            state["power"] = not state["power"]
+            state["power"] = not (state["power"] and state["mode"] != "off")
+            if state["power"] and state["mode"] == "off":
+                state["mode"] = state["last_mode"]
             print("Power:", "ON" if state["power"] else "OFF")
             if not state["power"]:
                 leds.clear(show=True)
@@ -93,7 +100,7 @@ async def led_loop(leds, touch, state, mode_order, pomo):
             if not state["power"]:
                 state["power"] = True
                 if state["mode"] == "off":
-                    state["mode"] = mode_order[0]
+                    state["mode"] = state["last_mode"]
                 print("Power: ON | mode:", state["mode"])
             else:
                 idx = mode_order.index(state["mode"]) if state["mode"] in mode_order else 0
@@ -103,9 +110,8 @@ async def led_loop(leds, touch, state, mode_order, pomo):
                     leds.clear(show=True)
 
         if state["power"]:
-            t_s = time.ticks_diff(loop_start, start_ms) / 1000.0
             anim = ANIMATIONS.get(state["mode"], ANIMATIONS["breathe"])
-            anim(leds, t_s, state)
+            anim(leds, anim_t, state)
             leds.show()
 
         elapsed = time.ticks_diff(time.ticks_ms(), loop_start)
@@ -127,9 +133,13 @@ async def run():
     if not mode_order:
         mode_order = list(ANIMATIONS.keys())
 
+    initial_mode = config.DEFAULT_MODE if config.DEFAULT_MODE in ANIMATIONS else mode_order[0]
+    first_lit = next((m for m in mode_order if m != "off"), mode_order[0])
+
     state = {
         "power": True,
-        "mode": config.DEFAULT_MODE if config.DEFAULT_MODE in ANIMATIONS else mode_order[0],
+        "mode": initial_mode,
+        "last_mode": initial_mode if initial_mode != "off" else first_lit,
         "color": config.DEFAULT_COLOR,
         "brightness": config.DEFAULT_BRIGHTNESS,
         "speed": 1.0,
@@ -139,25 +149,19 @@ async def run():
         "pomodoro_info": pomo.info(),
     }
 
-    server = None
-    mdns_task = None
+    net_task = None
     if config.WEB_SERVER_ENABLED:
-        ip = web_server.connect_wifi()
         handler = web_server.make_handler(
             state, mode_order, pomo, lambda: leds.clear(show=True)
         )
-        server = await asyncio.start_server(handler, "0.0.0.0", config.WEB_SERVER_PORT)
-        mdns_task = asyncio.create_task(mdns.serve(config.MDNS_HOSTNAME, ip))
-        print("Web UI ready on port", config.WEB_SERVER_PORT)
+        net_task = asyncio.create_task(web_server.keep_online(handler))
 
     print("HeartLED started | mode:", state["mode"])
     try:
         await led_loop(leds, touch, state, mode_order, pomo)
     finally:
-        if mdns_task is not None:
-            mdns_task.cancel()
-        if server is not None:
-            server.close()
+        if net_task is not None:
+            net_task.cancel()
         leds.clear(show=True)
 
 

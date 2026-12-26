@@ -90,6 +90,11 @@ HTML_PAGE = """<!DOCTYPE html>
 <script>
 const SWATCHES = ['#ff2878','#ff5c8a','#ff8a5b','#ffd28a','#b57cff','#6cd4c5','#fff1d6'];
 let cur = null;
+const isOn = s => s.power && s.mode !== 'off';
+// Controls being changed right now: the refresh must not overwrite them
+const editing = new Set();
+['color','brightness','speed','focusMin','breakMin'].forEach(id=>
+  document.getElementById(id).addEventListener('input',()=>editing.add(id)));
 
 function toHex(rgb){
   return '#' + rgb.map(v => v.toString(16).padStart(2,'0')).join('');
@@ -128,6 +133,7 @@ async function refresh(){
 }
 
 async function send(payload){
+  Object.keys(payload).forEach(k=>editing.delete(k));
   const r = await fetch('/api/state',{
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(payload)
@@ -140,6 +146,7 @@ async function send(payload){
 async function pomo(action){
   const focus_min = parseInt(document.getElementById('focusMin').value)||25;
   const break_min = parseInt(document.getElementById('breakMin').value)||5;
+  editing.delete('focusMin'); editing.delete('breakMin');
   const r = await fetch('/api/pomodoro',{
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({action, focus_min, break_min})
@@ -151,32 +158,38 @@ async function pomo(action){
 
 function render(s){
   const pwr = document.getElementById('pwrBtn');
-  pwr.textContent = s.power ? 'ON' : 'OFF';
-  pwr.className = s.power ? 'pwr on' : 'pwr';
+  const on = isOn(s);
+  pwr.textContent = on ? 'ON' : 'OFF';
+  pwr.className = on ? 'pwr on' : 'pwr';
 
   const mb = document.getElementById('modes');
-  mb.innerHTML='';
-  s.modes.forEach(m=>{
+  if(!mb.children.length) s.modes.forEach(m=>{
     const b = document.createElement('button');
-    b.className = 'mbtn' + (m===s.mode ? ' active':'');
     b.textContent = m;
     b.onclick=()=>send({mode:m, power: m!=='off'});
     mb.appendChild(b);
   });
+  for(const b of mb.children) b.className = 'mbtn' + (b.textContent===s.mode ? ' active':'');
 
-  document.getElementById('color').value = toHex(s.color);
-  document.getElementById('brightness').value = s.brightness;
-  document.getElementById('bVal').textContent = Math.round(s.brightness*100)+'%';
-  document.getElementById('speed').value = s.speed;
-  document.getElementById('sVal').textContent = Number(s.speed).toFixed(1)+'x';
+  if(!editing.has('color')) document.getElementById('color').value = toHex(s.color);
+  if(!editing.has('brightness')){
+    document.getElementById('brightness').value = s.brightness;
+    document.getElementById('bVal').textContent = Math.round(s.brightness*100)+'%';
+  }
+  if(!editing.has('speed')){
+    document.getElementById('speed').value = s.speed;
+    document.getElementById('sVal').textContent = Number(s.speed).toFixed(1)+'x';
+  }
 
   const p = s.pomodoro;
+  if(!editing.has('focusMin')) document.getElementById('focusMin').value = p.focus_min;
+  if(!editing.has('breakMin')) document.getElementById('breakMin').value = p.break_min;
   document.getElementById('phase').textContent = p.phase.toUpperCase() + (p.running?'':' (PAUSED)') + (p.cycles?` • ${p.cycles} done`:'');
   document.getElementById('timer').textContent = fmt(p.remaining_s);
   document.getElementById('status').textContent = 'Connected • HeartLED';
 }
 
-document.getElementById('pwrBtn').onclick=()=>send({power:!(cur&&cur.power)});
+document.getElementById('pwrBtn').onclick=()=>send({power:!(cur&&isOn(cur))});
 document.getElementById('color').onchange=e=>send({color:e.target.value});
 document.getElementById('brightness').oninput=e=>{
   document.getElementById('bVal').textContent=Math.round(e.target.value*100)+'%';
